@@ -251,7 +251,7 @@ function applyContentSecurityPolicy() {
     callback({
       responseHeaders: Object.assign({}, details.responseHeaders, {
         'Content-Security-Policy': [
-          "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' data:; font-src 'self' data:;"
+          "default-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' data:; font-src 'self' data:;"
         ]
       })
     })
@@ -455,7 +455,7 @@ function registerIpc() {
   // DeepSeek 语音合成（失败时前端回退系统语音）
   ipcMain.handle('tts:speak', async (_event, payload) => {
     const settings = normalizeSettings(recordRead('settings', normalizeSettings({})))
-    const text = String((payload && payload.text) || '').slice(0, 12000)
+    const text = String((payload && payload.text) || '').slice(0, 4000)
     return synthesize({
       text: text,
       voiceId: (payload && payload.voice) || settings.tts.voice,

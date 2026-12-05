@@ -67,7 +67,8 @@ write('mobile-core.js', core)
 
 copyFile('styles.css')
 // 手机端的存储和备份方式不同，不能沿用桌面版的目录提示或错误隐私承诺。
-let renderer = read('renderer.js')
+// 统一成 LF 再做文案替换：Windows 上 Git 可能把工作区转成 CRLF，规则里写的是 \n
+let renderer = read('renderer.js').replace(/\r\n/g, '\n')
 const replacements = [
   ['Key 不会上传到任何地方，只用于调用你配置的接口', 'Key 会作为认证信息发送至你配置的服务商，请只使用可信的 HTTPS 接口'],
   ['这些信息只用来让 AI 的回答更贴合你的年级和进度，只保存在本机。', '这些信息保存在本机；发起 AI 请求时，相关信息可能发送给你配置的模型服务商，请只填写愿意发送的内容。'],

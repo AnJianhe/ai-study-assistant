@@ -5912,7 +5912,7 @@ ACTIONS['toggle-setting'] = function (el) {
 };
 
 /* 语音朗读：优先 DeepSeek TTS，不可用时回退系统语音 */
-const speechState = { audio: null, utterance: null };
+const speechState = { audio: null, audioUrl: '', utterance: null };
 
 function stopSpeech() {
   if (speechState.audio) {
@@ -5921,6 +5921,10 @@ function stopSpeech() {
       speechState.audio.src = '';
     } catch (err) { /* ignore */ }
     speechState.audio = null;
+  }
+  if (speechState.audioUrl) {
+    try { URL.revokeObjectURL(speechState.audioUrl); } catch (err) { /* ignore */ }
+    speechState.audioUrl = '';
   }
   if (speechState.utterance) {
     try { window.speechSynthesis.cancel(); } catch (err) { /* ignore */ }
@@ -5959,12 +5963,28 @@ async function speakText(text) {
     return false;
   }
   try {
-    const result = await api.tts.speak({ text: clean.slice(0, 10000) });
+    const result = await api.tts.speak({ text: clean.slice(0, 4000) });
     if (!result || !result.base64) throw new Error('没有返回音频');
-    const audio = new Audio('data:' + (result.mime || 'audio/wav') + ';base64,' + result.base64);
+    // 用 Blob URL 播放：比 data: URL 更适合几 MB 的长语音，也便于及时释放
+    const bytes = Uint8Array.from(atob(result.base64), function (c) { return c.charCodeAt(0); });
+    const blob = new Blob([bytes], { type: result.mime || 'audio/wav' });
+    const url = URL.createObjectURL(blob);
+    const audio = new Audio(url);
     speechState.audio = audio;
-    audio.onended = function () { speechState.audio = null; };
-    await audio.play();
+    speechState.audioUrl = url;
+    const release = function () {
+      if (speechState.audio === audio) speechState.audio = null;
+      if (speechState.audioUrl === url) speechState.audioUrl = '';
+      try { URL.revokeObjectURL(url); } catch (err) { /* ignore */ }
+    };
+    audio.onended = release;
+    audio.onerror = release;
+    try {
+      await audio.play();
+    } catch (playErr) {
+      release();
+      throw new Error('音频播放失败：' + (playErr && playErr.message ? playErr.message : String(playErr)));
+    }
     return true;
   } catch (err) {
     if (speakWithSystem(clean)) {

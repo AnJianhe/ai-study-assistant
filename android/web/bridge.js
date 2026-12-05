@@ -523,7 +523,7 @@
   const call = (fn) => (...args) => Promise.resolve().then(() => fn(...args))
   window.api = {
     app: {
-      info: call(() => ({ version: '1.5.0-android.1', userDataPath: '安卓应用私有目录', dataPath: '应用私有目录/data', packaged: true, today: new Date().toISOString().slice(0, 10), platform: 'android', subjects: clone(core().SUBJECTS), textbookVersions: clone(core().TEXTBOOK_VERSIONS), db: { enabled: true, path: '安卓应用私有目录（可导出为 .db）', error: '', stats: null } })),
+      info: call(() => ({ version: '1.5.1-android.1', userDataPath: '安卓应用私有目录', dataPath: '应用私有目录/data', packaged: true, today: new Date().toISOString().slice(0, 10), platform: 'android', subjects: clone(core().SUBJECTS), textbookVersions: clone(core().TEXTBOOK_VERSIONS), db: { enabled: true, path: '安卓应用私有目录（可导出为 .db）', error: '', stats: null } })),
       openDataFolder: call(() => { throw new Error('安卓应用私有数据目录不能直接打开') }),
       openExternal: call((value) => {
         const url = String(value || '')
