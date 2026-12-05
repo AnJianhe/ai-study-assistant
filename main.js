@@ -9,6 +9,7 @@ const { spawn } = require('child_process')
 const { JsonFile, KeyValueStore, ensureDir, clone } = require('./lib/store')
 const { StudyDb } = require('./lib/db')
 const { migrateLegacyData } = require('./lib/migrate')
+const { synthesize, isSupported: ttsSupported } = require('./lib/tts')
 const {
   normalizeSettings,
   normalizeProfile,
@@ -451,6 +452,29 @@ function registerIpc() {
     return next
   })
 
+  // DeepSeek 语音合成（失败时前端回退系统语音）
+  ipcMain.handle('tts:speak', async (_event, payload) => {
+    const settings = normalizeSettings(recordRead('settings', normalizeSettings({})))
+    const text = String((payload && payload.text) || '').slice(0, 12000)
+    return synthesize({
+      text: text,
+      voiceId: (payload && payload.voice) || settings.tts.voice,
+      baseUrl: settings.api.baseUrl,
+      apiKey: settings.api.apiKey,
+      timeoutMs: Math.max(20000, settings.api.timeoutSec * 1000)
+    })
+  })
+
+  ipcMain.handle('tts:info', () => {
+    const settings = normalizeSettings(recordRead('settings', normalizeSettings({})))
+    return {
+      enabled: settings.tts.enabled,
+      voice: settings.tts.voice,
+      supported: ttsSupported(settings.api.baseUrl),
+      hasKey: Boolean(settings.api.apiKey)
+    }
+  })
+
   ipcMain.handle('materials:list', () => materials.list())
   ipcMain.handle('materials:add', (_event, payload) => materials.add(payload))
   ipcMain.handle('materials:remove', (_event, id) => {
@@ -513,6 +537,11 @@ function registerIpc() {
         dataUrl: 'data:' + mime + ';base64,' + buf.toString('base64')
       }
     }
+    if (ext === 'pdf') {
+      // PDF 交给前端用 pdf.js 逐页转成 PNG（最多 30MB）
+      if (stat.size > 30 * 1024 * 1024) throw new Error('PDF 超过 30MB，请拆分后再导入')
+      return { name, ext, size: stat.size, base64: fs.readFileSync(filePath).toString('base64') }
+    }
     if (textExts.includes(ext)) {
       const text = fs.readFileSync(filePath, 'utf8')
       if (text.length > 300000) throw new Error('文本超过 30 万字符，请拆分后再上传')
@@ -564,6 +593,7 @@ function registerIpc() {
         { name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] },
         { name: '文本', extensions: ['txt', 'md', 'markdown', 'csv', 'json', 'log'] },
         { name: 'Office 文档（自动转 Markdown）', extensions: ['pptx', 'docx', 'xlsx'] },
+        { name: 'PDF（逐页转成图片）', extensions: ['pdf'] },
         { name: '所有文件', extensions: ['*'] }
       ]
     })

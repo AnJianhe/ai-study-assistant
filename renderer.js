@@ -97,7 +97,9 @@ const ICONS = {
   flame: '<path d="M12 21c3.9 0 6.4-2.5 6.4-6 0-4.2-4.4-6.2-4.4-10.4-2.6 1.4-3.4 3.6-3.4 5.6-1.4-1-2-2.2-2-3.4C6.4 9 5.6 11.4 5.6 15c0 3.5 2.5 6 6.4 6z"/>',
   'wifi-off': '<path d="M3 3l18 18"/><path d="M8.6 15.4a4.8 4.8 0 0 1 6.8 0M5 12a9.7 9.7 0 0 1 4-2.4M19 12a9.7 9.7 0 0 0-3.2-2.2M2.2 8.6a14 14 0 0 1 3.4-2M21.8 8.6a14 14 0 0 0-7.6-2.4"/><path d="M12 19h.01"/>',
   layers: '<path d="M12 3.4 21 8l-9 4.6L3 8z"/><path d="M3 12.4 12 17l9-4.6M3 16.8 12 21.4l9-4.6"/>',
-  compass: '<circle cx="12" cy="12" r="8.6"/><path d="M15.4 8.6 13.6 13.6 8.6 15.4 10.4 10.4z"/>'
+  compass: '<circle cx="12" cy="12" r="8.6"/><path d="M15.4 8.6 13.6 13.6 8.6 15.4 10.4 10.4z"/>',
+  board: '<rect x="3.5" y="4.5" width="17" height="12.5" rx="2"/><path d="M7 21h10M12 17v4"/><path d="M7 8.5h5M7 12h8"/>',
+  'file-text': '<path d="M6 3h7l5 5v13H6z"/><path d="M13 3v5h5"/><path d="M9 12h6M9 16h6"/>'
 };
 
 const DEFAULT_SETTINGS = {
@@ -112,6 +114,7 @@ const DEFAULT_SETTINGS = {
   },
   ai: { stream: true, deepThinking: false, webSearch: true, searchProvider: 'auto' },
   search: { tavilyKey: '', serperKey: '', bochaKey: '' },
+  tts: { enabled: true, autoRead: false, voice: 'stella' },
   learning: {
     dailyAsk: true,
     askTime: '20:30',
@@ -185,7 +188,19 @@ const state = {
   drafts: { settings: null, profile: null, scores: null },
   ui: { settingsDirty: false },
   uploading: false,
-  pendingUpload: null
+  pendingUpload: null,
+  // 黑板：AI 画图
+  board: { prompt: '', subject: '', busy: false, error: '', drawing: null, requestId: null },
+  boardHistory: [],
+  // 试卷打印
+  paper: {
+    form: { subject: '数学', scope: '', choice: 6, blank: 4, answer: 3, totalScore: 100, duration: 45 },
+    result: null,
+    busy: false,
+    error: ''
+  },
+  // 专注模式
+  focus: { active: false, startedAt: 0, minutes: 25, pausedAt: 0, pausedTotal: 0, timer: null }
 };
 
 /* ============================================================
@@ -743,7 +758,8 @@ async function loadAll() {
     safeCall(function () { return api.app.info(); }, null),
     safeCall(function () { return api.store.get('uiTheme'); }, null),
     safeCall(function () { return api.store.get('chatHistory'); }, []),
-    safeCall(function () { return api.store.get('exams'); }, [])
+    safeCall(function () { return api.store.get('exams'); }, []),
+    safeCall(function () { return api.store.get('boardHistory'); }, [])
   ]);
   state.settings = mergeSettings(results[0]);
   state.profile = mergeProfile(results[1]);
@@ -756,6 +772,7 @@ async function loadAll() {
   state.reports = Array.isArray(results[8]) ? results[8] : [];
   state.dailyLogs = results[9] && typeof results[9] === 'object' ? results[9] : {};
   state.exams = Array.isArray(results[15]) ? results[15] : [];
+  state.boardHistory = Array.isArray(results[16]) ? results[16] : [];
   state.makeups = Array.isArray(results[10]) ? results[10] : [];
   state.welcomed = !!results[11];
   state.appInfo = results[12];
@@ -1163,17 +1180,22 @@ function mountShell() {
         '<div class="nav-label">日常学习</div>' +
         navItem('home', 'home', '学习台') +
         navItem('quiz', 'quiz', '练习') +
+        navItem('paper', 'file-text', '试卷打印') +
         navItem('report', 'report', '报告') +
         navItem('progress', 'progress', '学习进度') +
         '<div class="nav-label">资源与助手</div>' +
         navItem('library', 'library', '资料库') +
         navItem('assistant', 'assistant', 'AI 助手') +
+        navItem('board', 'board', '黑板') +
         '<div class="nav-label">更多</div>' +
         navItem('settings', 'settings', '设置') +
       '</nav>' +
       '<div class="sidebar-foot">' +
         '<div class="net-badge" id="net-badge">' + icon('globe') + '<span>联网搜索已开启</span></div>' +
         '<div class="sidebar-actions">' +
+          '<button class="side-btn" data-act="focus-start" data-minutes="25" title="开始 25 分钟专注">' +
+            icon('target') + '<span>专注</span>' +
+          '</button>' +
           '<button class="side-btn" data-act="theme-toggle" id="theme-btn" title="切换深色 / 浅色主题">' +
             icon('sun') + '<span>主题</span>' +
           '</button>' +
@@ -1254,6 +1276,7 @@ function render(opts) {
   if (actual === 'assistant' && PAGES.assistantAfterRender) PAGES.assistantAfterRender();
   if (actual === 'quiz' && PAGES.quizAfterRender) PAGES.quizAfterRender();
   if (actual === 'report' && PAGES.reportAfterRender) PAGES.reportAfterRender();
+  renderFocusOverlay();
 }
 
 function renderNotFound() {
@@ -3469,7 +3492,7 @@ PAGES.library = function () {
       '<button class="' + (tab === 'textbooks' ? 'is-active' : '') + '" data-act="lib-tab" data-tab="textbooks">' + icon('bookOpen') + '内置教材</button>' +
       '<button class="' + (tab === 'materials' ? 'is-active' : '') + '" data-act="lib-tab" data-tab="materials">' + icon('folder') + '我的材料（' + state.materials.length + '）</button>' +
     '</div>' +
-    (tab === 'materials' ? '<span class="field-hint">' + icon('info') + ' PDF 请截图后再上传</span>' : '') +
+    (tab === 'materials' ? '<span class="field-hint">' + icon('info') + ' PDF 可直接导入，会自动转成图片</span>' : '') +
   '</div>' +
   (tab === 'textbooks' ? renderTextbookGrid() : renderMaterialList());
 };
@@ -3514,8 +3537,13 @@ function renderMaterialList() {
         '<div class="upload-drop-title">上传课件、作业或试卷</div>' +
         '<div class="upload-drop-desc">图片和文本都支持。上传后 AI 会在练习和问答时引用它，资料越多，回答越贴合你的课堂进度。</div>' +
       '</div>' +
-      '<span class="badge badge-primary">pdf 请截图</span>' +
-    '</button>';
+      '<span class="badge badge-primary">PDF 自动转图片</span>' +
+    '</button>' +
+    '<div class="row wrap mb-16">' +
+      '<button class="btn btn-secondary" data-act="upload-homework">' + icon('edit') + '上传今天的作业</button>' +
+      ((state.appInfo && state.appInfo.platform) === 'android' ? '' :
+        '<button class="btn btn-secondary" data-act="import-pdf">' + icon('file-text') + '导入 PDF 并转成图片</button>') +
+    '</div>';
 
   if (!materials.length) {
     return uploads + emptyState({
@@ -3767,6 +3795,9 @@ function renderChatMessage(msg) {
     if (msg.content) {
       tools.push('<button class="msg-tool" data-act="copy-msg" data-id="' + esc(msg.id) + '">' + icon('copy') + '复制</button>');
     }
+    if (msg.role === 'assistant' && msg.content) {
+      tools.push('<button class="msg-tool" data-act="speak-msg" data-id="' + esc(msg.id) + '">' + icon('play') + '朗读</button>');
+    }
     if (msg.role === 'assistant') {
       tools.push('<button class="msg-tool" data-act="chat-regenerate">' + icon('refresh') + '重答</button>');
     }
@@ -3945,6 +3976,9 @@ async function sendChat() {
       scrollChatBottom();
       const input = document.getElementById('chat-input');
       if (input) input.focus();
+      // 自动朗读：设置里开启后，回答结束自动播放
+      const ttsCfg = (state.settings && state.settings.tts) || DEFAULT_SETTINGS.tts;
+      if (ttsCfg.autoRead && aiMsg.content) speakText(aiMsg.content);
     },
     onError: function (evt) {
       chat.streaming = false;
@@ -4201,6 +4235,7 @@ function renderSettingsTextbook() {
 
 function renderSettingsBehavior(draft) {
   const aiCfg = draft.ai || DEFAULT_SETTINGS.ai;
+  const ttsCfg = Object.assign({}, DEFAULT_SETTINGS.tts, draft.tts || {});
   const learning = draft.learning || DEFAULT_SETTINGS.learning;
   const dark = document.documentElement.getAttribute('data-theme') === 'dark';
   return '<div class="card settings-section">' +
@@ -4240,6 +4275,28 @@ function renderSettingsBehavior(draft) {
         '<input class="input" type="number" min="5" max="180" data-bind="settings.learning.dailyMinutes" data-type="number" value="' + esc(learning.dailyMinutes) + '"></div>' +
     '</div>' +
   '</div>' +
+  (api.tts ? '<div class="card settings-section">' +
+    '<div class="settings-section-title mb-12">' + icon('play') + '语音朗读（DeepSeek TTS）</div>' +
+    '<div class="switch-row">' +
+      '<div><div class="switch-label">启用朗读</div>' +
+        '<div class="switch-desc">AI 回答下方会出现「朗读」按钮，语音由 DeepSeek 语音合成生成（约 1.5 元 / 万字）</div></div>' +
+      '<button class="switch' + (ttsCfg.enabled !== false ? ' is-on' : '') + '" data-act="toggle-setting" data-key="tts.enabled" role="switch" aria-checked="' + (ttsCfg.enabled !== false ? 'true' : 'false') + '"></button>' +
+    '</div>' +
+    '<div class="switch-row">' +
+      '<div><div class="switch-label">自动朗读回答</div>' +
+        '<div class="switch-desc">每轮回答结束后自动播放语音；默认关闭，避免打扰</div></div>' +
+      '<button class="switch' + (ttsCfg.autoRead ? ' is-on' : '') + '" data-act="toggle-setting" data-key="tts.autoRead" role="switch" aria-checked="' + (ttsCfg.autoRead ? 'true' : 'false') + '"></button>' +
+    '</div>' +
+    '<div class="form-grid mt-12">' +
+      '<div class="field"><label class="field-label">' + icon('user') + '音色</label>' +
+        '<select class="input" data-bind="settings.tts.voice">' +
+          '<option value="stella"' + (ttsCfg.voice === 'stella' ? ' selected' : '') + '>海星（女声，默认）</option>' +
+          '<option value="tide"' + (ttsCfg.voice === 'tide' ? ' selected' : '') + '>暗潮（男声）</option>' +
+        '</select></div>' +
+      '<div class="field"><label class="field-label">' + icon('play') + '试听</label>' +
+        '<button class="btn btn-secondary" data-act="tts-test">' + icon('play') + '朗读一句试试</button></div>' +
+    '</div>' +
+  '</div>' : '') +
   '<div class="card settings-section">' +
     '<div class="settings-section-title mb-12">' + icon('sun') + '外观与快捷入口</div>' +
     '<div class="switch-row">' +
@@ -4300,9 +4357,615 @@ function renderSettingsData() {
 }
 
 /* ============================================================
+ * 14.5 黑板 / 试卷打印 / 专注模式 / PDF 导入
+ * ============================================================ */
+
+/* ---------- 黑板 ---------- */
+const BOARD_CHIPS = ['y = 2x + 1 的图像', '直角三角形与斜边', '串联电路图', '光的折射光路', '二次函数开口方向'];
+
+// 只保留安全的 SVG 元素和属性，挡掉脚本、外链和事件
+function sanitizeSvg(raw) {
+  const text = String(raw || '');
+  const match = /<svg[\s\S]*?<\/svg>/i.exec(text);
+  if (!match) return '';
+  try {
+    const doc = new DOMParser().parseFromString(match[0], 'image/svg+xml');
+    const svg = doc.documentElement;
+    if (!svg || String(svg.nodeName).toLowerCase() !== 'svg') return '';
+    const walk = function (node) {
+      Array.from(node.childNodes || []).forEach(function (child) {
+        if (child.nodeType !== 1) return;
+        const tag = String(child.nodeName).toLowerCase();
+        if (['script', 'foreignobject', 'iframe', 'object', 'embed', 'image', 'use', 'a'].includes(tag)) {
+          child.remove();
+          return;
+        }
+        Array.from(child.attributes || []).forEach(function (attr) {
+          const name = String(attr.name).toLowerCase();
+          if (name.startsWith('on')) child.removeAttribute(attr.name);
+          if ((name === 'href' || name === 'xlink:href') && /^\s*(javascript|data|https?):/i.test(attr.value || '')) {
+            child.removeAttribute(attr.name);
+          }
+        });
+        walk(child);
+      });
+    };
+    walk(svg);
+    if (!svg.getAttribute('viewBox')) svg.setAttribute('viewBox', '0 0 800 520');
+    svg.setAttribute('width', '100%');
+    svg.setAttribute('height', '100%');
+    svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+    return new XMLSerializer().serializeToString(svg);
+  } catch (err) {
+    return '';
+  }
+}
+
+function saveBoardHistory() {
+  const drawing = state.board.drawing;
+  if (!drawing) return;
+  state.boardHistory = [drawing].concat((state.boardHistory || []).filter(function (item) {
+    return item && item.svg !== drawing.svg;
+  })).slice(0, 20);
+  try {
+    api.store.set('boardHistory', state.boardHistory);
+  } catch (err) {
+    console.warn('[board] 保存历史失败', err);
+  }
+}
+
+PAGES.board = function () {
+  const b = state.board;
+  const current = b.drawing;
+  const history = state.boardHistory || [];
+  const chipsHtml = BOARD_CHIPS.map(function (text) {
+    return '<button class="chip" data-act="board-chip" data-text="' + esc(text) + '">' + esc(text) + '</button>';
+  }).join('');
+  const historyHtml = history.length
+    ? '<div class="board-history mt-16">' +
+        '<div class="settings-section-desc mb-8">最近画过</div>' +
+        history.slice(0, 6).map(function (item) {
+          return '<button class="board-history-item" data-act="board-open" data-id="' + esc(item.id) + '">' +
+            icon('board') + '<span>' + esc(String(item.prompt || '').slice(0, 24)) + '</span></button>';
+        }).join('') +
+      '</div>'
+    : '';
+  return pageHead({
+    eyebrow: icon('board') + ' 黑板',
+    title: '黑板',
+    desc: '把抽象的概念画出来：函数图像、几何图形、电路图、光路图…',
+    actions: '<button class="btn btn-secondary" data-act="board-clear">' + icon('trash') + '清空画板</button>'
+  }) +
+  '<div class="board-layout">' +
+    '<div class="board-canvas-card">' +
+      '<div class="board-surface" id="board-surface">' +
+        (b.busy
+          ? '<div class="board-loading">' + icon('sparkles') + '<span>AI 正在画，请稍等…</span></div>'
+          : current
+            ? current.svg
+            : '<div class="board-empty">' + icon('board') + '<p>在下面写下要画的内容，AI 会画在这块黑板上。</p></div>') +
+      '</div>' +
+      (b.error ? '<div class="board-error">' + esc(b.error) + '</div>' : '') +
+    '</div>' +
+    '<div class="card board-side">' +
+      '<div class="field"><label class="field-label">' + icon('edit') + '要画什么</label>' +
+        '<textarea class="input board-prompt" id="board-prompt" rows="4" data-bind="board.prompt" placeholder="画一个直角三角形，标出斜边和两条直角边">' + esc(b.prompt) + '</textarea></div>' +
+      '<div class="chips mt-12">' + chipsHtml + '</div>' +
+      '<div class="row wrap mt-12">' +
+        '<button class="btn btn-primary" data-act="board-draw"' + (b.busy ? ' disabled' : '') + '>' + icon('sparkles') + (b.busy ? 'AI 正在画…' : '让 AI 画') + '</button>' +
+        (current ? '<button class="btn btn-secondary" data-act="board-save">' + icon('download') + '存为图片</button>' : '') +
+        (b.busy ? '<button class="btn btn-secondary" data-act="board-stop">' + icon('stop') + '停止</button>' : '') +
+      '</div>' +
+      historyHtml +
+    '</div>' +
+  '</div>';
+};
+
+/* ---------- 试卷打印 ---------- */
+function renderPaperHtml(paper, opts) {
+  const o = opts || {};
+  let html = '<div class="paper-sheet">';
+  html += '<div class="paper-head">';
+  html += '<h1 class="paper-title">' + esc(paper.title) + '</h1>';
+  html += '<div class="paper-meta">' + esc(paper.subject) + ' · 满分 ' + esc(paper.totalScore) + ' 分 · ' + esc(paper.duration) + ' 分钟</div>';
+  if (paper.notice) html += '<div class="paper-notice">' + esc(paper.notice) + '</div>';
+  html += '<div class="paper-name">姓名：______________　班级：______________　得分：__________</div>';
+  html += '</div>';
+  (paper.sections || []).forEach(function (section) {
+    html += '<div class="paper-section"><h2>' + esc(section.title) + '</h2>';
+    (section.questions || []).forEach(function (q) {
+      html += '<div class="paper-q">';
+      html += '<div class="paper-stem"><span class="paper-no">' + esc(q.no) + '.</span>' + esc(q.stem);
+      if (q.score) html += '<span class="paper-score">（' + esc(q.score) + ' 分）</span>';
+      html += '</div>';
+      if (q.options && q.options.length) {
+        html += '<div class="paper-options">' + q.options.map(function (opt) {
+          return '<div class="paper-option">' + esc(opt) + '</div>';
+        }).join('') + '</div>';
+      } else {
+        html += '<div class="paper-answer-space"></div>';
+      }
+      html += '</div>';
+    });
+    html += '</div>';
+  });
+  if (o.withAnswers) {
+    html += '<div class="paper-key"><h2>参考答案</h2>';
+    (paper.sections || []).forEach(function (section) {
+      (section.questions || []).forEach(function (q) {
+        html += '<p class="paper-key-item">' + esc(q.no) + '. ' + esc(q.answer || '（略）') + '</p>';
+      });
+    });
+    html += '</div>';
+  }
+  html += '</div>';
+  return html;
+}
+
+PAGES.paper = function () {
+  const p = state.paper;
+  const form = p.form;
+  const subjects = (state.settings && state.settings.learning && state.settings.learning.subjects) || SUBJECTS;
+  const subjectOptions = subjects.map(function (s) {
+    return '<option value="' + esc(s) + '"' + (s === form.subject ? ' selected' : '') + '>' + esc(s) + '</option>';
+  }).join('');
+  const result = p.result;
+  return pageHead({
+    eyebrow: icon('file-text') + ' 试卷打印',
+    title: '试卷打印',
+    desc: '让 AI 按你的进度出一份卷子，直接打印出来做。',
+    actions: result ? '<button class="btn btn-secondary" data-act="paper-print-answers">' + icon('check') + '打印含答案</button>' +
+      '<button class="btn btn-primary" data-act="paper-print">' + icon('file-text') + '打印试卷</button>' : ''
+  }) +
+  '<div class="paper-layout">' +
+    '<div class="card paper-form">' +
+      '<div class="form-grid">' +
+        '<div class="field"><label class="field-label">' + icon('book') + '科目</label>' +
+          '<select class="input" data-bind="paper.subject">' + subjectOptions + '</select></div>' +
+        '<div class="field"><label class="field-label">' + icon('clock') + '时长（分钟）</label>' +
+          '<input class="input" type="number" min="10" max="180" data-bind="paper.duration" data-type="number" value="' + esc(form.duration) + '"></div>' +
+      '</div>' +
+      '<div class="field mt-12"><label class="field-label">' + icon('target') + '范围 / 知识点（可留空）</label>' +
+        '<input class="input" data-bind="paper.scope" value="' + esc(form.scope) + '" placeholder="例如：二次函数、光的折射"></div>' +
+      '<div class="form-grid mt-12">' +
+        '<div class="field"><label class="field-label">选择题</label>' +
+          '<input class="input" type="number" min="0" max="20" data-bind="paper.choice" data-type="number" value="' + esc(form.choice) + '"></div>' +
+        '<div class="field"><label class="field-label">填空题</label>' +
+          '<input class="input" type="number" min="0" max="20" data-bind="paper.blank" data-type="number" value="' + esc(form.blank) + '"></div>' +
+        '<div class="field"><label class="field-label">解答题</label>' +
+          '<input class="input" type="number" min="0" max="10" data-bind="paper.answer" data-type="number" value="' + esc(form.answer) + '"></div>' +
+        '<div class="field"><label class="field-label">满分</label>' +
+          '<input class="input" type="number" min="20" max="200" data-bind="paper.totalScore" data-type="number" value="' + esc(form.totalScore) + '"></div>' +
+      '</div>' +
+      '<div class="row wrap mt-12">' +
+        '<button class="btn btn-primary" data-act="paper-generate"' + (p.busy ? ' disabled' : '') + '>' + icon('sparkles') + (p.busy ? 'AI 正在出卷…' : 'AI 生成试卷') + '</button>' +
+        (result ? '<span class="field-hint">共 ' + result.questionCount + ' 题，合计 ' + result.totalScore + ' 分</span>' : '') +
+      '</div>' +
+      (p.error ? '<div class="board-error mt-12">' + esc(p.error) + '</div>' : '') +
+    '</div>' +
+    '<div class="paper-preview">' +
+      (result ? renderPaperHtml(result, { withAnswers: false }) :
+        '<div class="card empty"><div class="empty-icon">' + icon('file-text') + '</div>' +
+        '<div class="empty-title">还没有生成试卷</div>' +
+        '<div class="empty-desc">选好科目和题量，点「AI 生成试卷」，预览会出现在这里。</div></div>') +
+    '</div>' +
+  '</div>';
+};
+
+/* ---------- 专注模式 ---------- */
+function focusElapsedMs() {
+  const f = state.focus;
+  if (!f.active) return 0;
+  const end = f.pausedAt || Date.now();
+  return end - f.startedAt - (f.pausedTotal || 0);
+}
+
+function focusRemainingMs() {
+  const total = (state.focus.minutes || 25) * 60000;
+  return Math.max(0, total - focusElapsedMs());
+}
+
+function formatFocusTime(ms) {
+  const total = Math.floor(ms / 1000);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return pad2(m) + ':' + pad2(s);
+}
+
+function renderFocusOverlay() {
+  let root = document.getElementById('focus-root');
+  if (!root) {
+    root = document.createElement('div');
+    root.id = 'focus-root';
+    root.className = 'focus-root';
+    document.body.appendChild(root);
+  }
+  const f = state.focus;
+  root.hidden = !f.active;
+  if (!f.active) {
+    root.innerHTML = '';
+    return;
+  }
+  const remain = focusRemainingMs();
+  const paused = Boolean(f.pausedAt);
+  root.innerHTML =
+    '<div class="focus-card">' +
+      '<div class="focus-label">' + icon('target') + ' 专注模式</div>' +
+      '<div class="focus-timer" id="focus-timer">' + formatFocusTime(remain) + '</div>' +
+      '<div class="focus-desc">' + (paused ? '已暂停' : (remain > 0 ? '专心做这一件事' : '时间到，休息一下')) + '</div>' +
+      '<div class="row wrap mt-16">' +
+        '<button class="btn btn-secondary" data-act="focus-toggle">' + icon(paused ? 'play' : 'stop') + (paused ? '继续' : '暂停') + '</button>' +
+        '<button class="btn btn-primary" data-act="focus-end">' + icon('check') + '结束专注</button>' +
+      '</div>' +
+    '</div>';
+}
+
+function tickFocus() {
+  const f = state.focus;
+  if (!f.active) return;
+  const timer = document.getElementById('focus-timer');
+  if (timer) timer.textContent = formatFocusTime(focusRemainingMs());
+  if (focusRemainingMs() <= 0 && !f.doneNotified) {
+    f.doneNotified = true;
+    toast('专注时间到，起来活动一下', 'success', 6000);
+  }
+}
+
+function startFocus(minutes) {
+  const f = state.focus;
+  f.active = true;
+  f.minutes = Math.max(5, Math.min(120, Number(minutes) || 25));
+  f.startedAt = Date.now();
+  f.pausedAt = 0;
+  f.pausedTotal = 0;
+  f.doneNotified = false;
+  if (f.timer) clearInterval(f.timer);
+  f.timer = setInterval(tickFocus, 1000);
+  renderFocusOverlay();
+}
+
+function stopFocus() {
+  const f = state.focus;
+  if (!f.active) return;
+  const minutes = Math.round(focusElapsedMs() / 60000);
+  f.active = false;
+  if (f.timer) clearInterval(f.timer);
+  f.timer = null;
+  renderFocusOverlay();
+  if (minutes >= 1) {
+    const logs = Array.isArray(state.focusLogs) ? state.focusLogs : [];
+    logs.unshift({ minutes: minutes, at: Date.now() });
+    state.focusLogs = logs.slice(0, 60);
+    try { api.store.set('focusLogs', state.focusLogs); } catch (err) { /* ignore */ }
+  }
+  toast(minutes >= 1 ? ('专注了 ' + minutes + ' 分钟，记下了') : '已结束专注', 'info', 4000);
+}
+
+/* ---------- PDF 导入（逐页渲染成 PNG） ---------- */
+let pdfLibPromise = null;
+
+async function loadPdfLib() {
+  if (!pdfLibPromise) {
+    pdfLibPromise = import('./assets/vendor/pdfjs/pdf.mjs').then(function (mod) {
+      const lib = mod.default || mod;
+      if (lib.GlobalWorkerOptions) {
+        lib.GlobalWorkerOptions.workerSrc = new URL('./assets/vendor/pdfjs/pdf.worker.mjs', import.meta.url).href;
+      }
+      return lib;
+    });
+  }
+  return pdfLibPromise;
+}
+
+async function pdfToPngPages(base64, options) {
+  const opts = options || {};
+  const lib = await loadPdfLib();
+  const bytes = Uint8Array.from(atob(base64), function (c) { return c.charCodeAt(0); });
+  const assetBase = new URL('./assets/vendor/pdfjs/', import.meta.url).href;
+  const doc = await lib.getDocument({
+    data: bytes,
+    cMapUrl: assetBase + 'cmaps/',
+    cMapPacked: true,
+    standardFontDataUrl: assetBase + 'standard_fonts/'
+  }).promise;
+  const pages = [];
+  const maxPages = Math.min(doc.numPages, opts.maxPages || 20);
+  const maxWidth = opts.maxWidth || 1600;
+  for (let i = 1; i <= maxPages; i += 1) {
+    const page = await doc.getPage(i);
+    const viewport0 = page.getViewport({ scale: 1 });
+    const scale = Math.min(2.2, Math.max(1, maxWidth / viewport0.width));
+    const viewport = page.getViewport({ scale: scale });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.floor(viewport.width);
+    canvas.height = Math.floor(viewport.height);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport: viewport }).promise;
+    pages.push({
+      page: i,
+      dataUrl: canvas.toDataURL('image/png', 0.92),
+      width: canvas.width,
+      height: canvas.height
+    });
+  }
+  try { doc.destroy(); } catch (err) { /* ignore */ }
+  return pages;
+}
+
+/* ============================================================
  * 15. 全局事件委托
  * ============================================================ */
 const ACTIONS = Object.create(null);
+
+/* ---------- 黑板 ---------- */
+ACTIONS['board-chip'] = function (el) {
+  state.board.prompt = el.dataset.text || '';
+  render();
+};
+
+ACTIONS['board-draw'] = async function () {
+  const b = state.board;
+  if (b.busy) return;
+  const prompt = String(b.prompt || '').trim();
+  if (!prompt) {
+    toast('先写一下想画什么', 'warning');
+    return;
+  }
+  b.busy = true;
+  b.error = '';
+  b.raw = '';
+  render();
+  const job = await startAI({
+    mode: 'draw',
+    context: { grade: (state.profile && state.profile.grade) || '八年级' },
+    messages: [{ role: 'user', content: prompt }]
+  }, {
+    onDelta: function (acc) {
+      state.board.raw = acc;
+    },
+    onDone: function (evt) {
+      const svg = sanitizeSvg(evt.text || state.board.raw || '');
+      state.board.busy = false;
+      state.board.raw = '';
+      if (!svg) {
+        state.board.error = 'AI 没有画出能显示的图形，换个说法再试一次';
+        render();
+        return;
+      }
+      state.board.drawing = { id: uid('draw'), prompt: prompt, svg: svg, createdAt: Date.now() };
+      state.board.error = '';
+      saveBoardHistory();
+      render();
+    },
+    onError: function (evt) {
+      state.board.busy = false;
+      state.board.error = evt.message || '画图失败，请再试一次';
+      render();
+    }
+  });
+  if (job) state.board.requestId = job.requestId;
+  else {
+    state.board.busy = false;
+    render();
+  }
+};
+
+ACTIONS['board-stop'] = function () {
+  if (state.board.requestId) abortAI(state.board.requestId);
+  state.board.requestId = null;
+  state.board.busy = false;
+  render();
+};
+
+ACTIONS['board-clear'] = function () {
+  state.board.drawing = null;
+  state.board.error = '';
+  state.board.raw = '';
+  render();
+};
+
+ACTIONS['board-open'] = function (el) {
+  const id = el.dataset.id;
+  const item = (state.boardHistory || []).find(function (x) { return x && x.id === id; });
+  if (!item) return;
+  state.board.drawing = item;
+  state.board.prompt = item.prompt || '';
+  render();
+};
+
+ACTIONS['board-save'] = async function () {
+  const drawing = state.board.drawing;
+  if (!drawing) return;
+  try {
+    const svgForImage = drawing.svg
+      .replace(/width="100%"/, 'width="1600"')
+      .replace(/height="100%"/, 'height="1040"');
+    const blob = new Blob([svgForImage], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    await new Promise(function (resolve, reject) {
+      img.onload = resolve;
+      img.onerror = reject;
+      img.src = url;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = 1600;
+    canvas.height = 1040;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    URL.revokeObjectURL(url);
+    const link = document.createElement('a');
+    link.href = canvas.toDataURL('image/png');
+    link.download = '黑板-' + String(drawing.prompt || '图形').slice(0, 16) + '.png';
+    link.click();
+    toast('图片已保存到下载文件夹', 'success');
+  } catch (err) {
+    toast('保存图片失败：' + (err && err.message ? err.message : err), 'error');
+  }
+};
+
+/* ---------- 试卷打印 ---------- */
+ACTIONS['paper-generate'] = async function () {
+  const p = state.paper;
+  if (p.busy) return;
+  const form = p.form;
+  p.busy = true;
+  p.error = '';
+  render();
+  const scopeText = String(form.scope || '').trim();
+  const job = await startAI({
+    mode: 'paper',
+    context: {
+      subject: form.subject,
+      scope: scopeText,
+      counts: { choice: Number(form.choice) || 0, blank: Number(form.blank) || 0, answer: Number(form.answer) || 0 },
+      totalScore: Number(form.totalScore) || 100,
+      duration: Number(form.duration) || 45
+    },
+    messages: [{
+      role: 'user',
+      content: '请出一份 ' + form.subject + ' 试卷' + (scopeText ? '，范围：' + scopeText : '') +
+        '；选择题 ' + form.choice + ' 题、填空题 ' + form.blank + ' 题、解答题 ' + form.answer + ' 题，满分 ' + form.totalScore + ' 分。'
+    }]
+  }, {
+    onDone: function (evt) {
+      p.busy = false;
+      if (evt.json && Array.isArray(evt.json.sections) && evt.json.sections.length) {
+        p.result = evt.json;
+        p.error = '';
+        toast('试卷已生成：共 ' + evt.json.questionCount + ' 题', 'success');
+      } else {
+        p.error = '试卷生成失败，请再试一次';
+      }
+      render();
+    },
+    onError: function (evt) {
+      p.busy = false;
+      p.error = evt.message || '出卷失败，请再试一次';
+      render();
+    }
+  });
+  if (!job) {
+    p.busy = false;
+    render();
+  }
+};
+
+function printPaper(withAnswers) {
+  const paper = state.paper.result;
+  if (!paper) {
+    toast('先生成试卷', 'warning');
+    return;
+  }
+  if ((state.appInfo && state.appInfo.platform) === 'android') {
+    toast('安卓端暂不支持直接打印，可以先截图保存，或导出 .db 到电脑打印', 'warning', 6000);
+    return;
+  }
+  let root = document.getElementById('print-root');
+  if (!root) {
+    root = document.createElement('div');
+    root.id = 'print-root';
+    document.body.appendChild(root);
+  }
+  root.innerHTML = renderPaperHtml(paper, { withAnswers: withAnswers });
+  document.body.classList.add('is-printing');
+  setTimeout(function () {
+    try {
+      window.print();
+    } finally {
+      setTimeout(function () {
+        document.body.classList.remove('is-printing');
+        root.innerHTML = '';
+      }, 1500);
+    }
+  }, 80);
+}
+
+ACTIONS['paper-print'] = function () {
+  printPaper(false);
+};
+
+ACTIONS['paper-print-answers'] = function () {
+  printPaper(true);
+};
+
+/* ---------- 专注模式 ---------- */
+ACTIONS['focus-start'] = function (el) {
+  startFocus(Number(el && el.dataset ? el.dataset.minutes : 25) || 25);
+};
+
+ACTIONS['focus-toggle'] = function () {
+  const f = state.focus;
+  if (!f.active) return;
+  if (f.pausedAt) {
+    f.pausedTotal += Date.now() - f.pausedAt;
+    f.pausedAt = 0;
+  } else {
+    f.pausedAt = Date.now();
+  }
+  renderFocusOverlay();
+};
+
+ACTIONS['focus-end'] = function () {
+  stopFocus();
+};
+
+/* ---------- 上传今天的作业 ---------- */
+ACTIONS['upload-homework'] = function () {
+  openUploadDialog({
+    kind: 'homework',
+    onDone: function () {
+      refreshMaterials().then(function () { render(); });
+    }
+  });
+};
+
+/* ---------- 导入 PDF ---------- */
+ACTIONS['import-pdf'] = async function () {
+  if (state.uploading) return;
+  let picked = null;
+  try {
+    picked = await api.dialog.pickMaterial();
+  } catch (err) {
+    toast(err && err.message ? err.message : '打开文件选择器失败', 'error');
+    return;
+  }
+  const files = (Array.isArray(picked) ? picked : (picked ? [picked] : []))
+    .filter(function (file) { return file && String(file.ext || '').toLowerCase() === 'pdf'; });
+  if (!files.length) {
+    toast('没有选择 PDF 文件', 'warning');
+    return;
+  }
+  state.uploading = true;
+  let total = 0;
+  for (const file of files) {
+    try {
+      if (!file.base64) throw new Error(file.error || '读取 PDF 失败');
+      toast('正在转换 ' + file.name + '…', 'info', 3000);
+      const pages = await pdfToPngPages(file.base64, { maxPages: 20 });
+      const baseName = String(file.name || 'PDF').replace(/\.pdf$/i, '');
+      for (const page of pages) {
+        await api.materials.add({
+          name: baseName + ' 第' + page.page + '页',
+          kind: 'paper',
+          subject: '综合',
+          dataUrl: page.dataUrl
+        });
+        total += 1;
+      }
+    } catch (err) {
+      toast('转换失败：' + (err && err.message ? err.message : err), 'error', 6000);
+    }
+  }
+  state.uploading = false;
+  await refreshMaterials();
+  render();
+  if (total) toast('已导入 ' + total + ' 页图片，可在资料库里查看', 'success', 5000);
+};
 
 ACTIONS['nav'] = function (el) {
   navigate(el.dataset.route || 'home');
@@ -5248,6 +5911,82 @@ ACTIONS['toggle-setting'] = function (el) {
   scheduleSettingsSave();
 };
 
+/* 语音朗读：优先 DeepSeek TTS，不可用时回退系统语音 */
+const speechState = { audio: null, utterance: null };
+
+function stopSpeech() {
+  if (speechState.audio) {
+    try {
+      speechState.audio.pause();
+      speechState.audio.src = '';
+    } catch (err) { /* ignore */ }
+    speechState.audio = null;
+  }
+  if (speechState.utterance) {
+    try { window.speechSynthesis.cancel(); } catch (err) { /* ignore */ }
+    speechState.utterance = null;
+  }
+}
+
+function speakWithSystem(text) {
+  if (!window.speechSynthesis || typeof SpeechSynthesisUtterance !== 'function') return false;
+  try {
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(String(text).slice(0, 3000));
+    utter.lang = 'zh-CN';
+    utter.rate = 1;
+    speechState.utterance = utter;
+    window.speechSynthesis.speak(utter);
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+async function speakText(text) {
+  stopSpeech();
+  const clean = String(text || '').replace(/```[\s\S]*?```/g, '').trim();
+  if (!clean) return false;
+  const ttsCfg = (state.settings && state.settings.tts) || DEFAULT_SETTINGS.tts;
+  if (ttsCfg.enabled === false) {
+    toast('语音朗读已在设置里关闭', 'warning');
+    return false;
+  }
+  // 安卓端没有接入 DeepSeek TTS，直接用系统语音
+  if (!api.tts || typeof api.tts.speak !== 'function') {
+    if (speakWithSystem(clean)) return true;
+    toast('当前设备不支持语音朗读', 'warning');
+    return false;
+  }
+  try {
+    const result = await api.tts.speak({ text: clean.slice(0, 10000) });
+    if (!result || !result.base64) throw new Error('没有返回音频');
+    const audio = new Audio('data:' + (result.mime || 'audio/wav') + ';base64,' + result.base64);
+    speechState.audio = audio;
+    audio.onended = function () { speechState.audio = null; };
+    await audio.play();
+    return true;
+  } catch (err) {
+    if (speakWithSystem(clean)) {
+      toast('DeepSeek 语音不可用，已改用系统语音：' + (err && err.message ? err.message : ''), 'warning', 6000);
+      return true;
+    }
+    toast(err && err.message ? err.message : '朗读失败', 'error', 6000);
+    return false;
+  }
+}
+
+ACTIONS['speak-msg'] = function (el) {
+  const id = el && el.dataset ? el.dataset.id : '';
+  const msg = (state.chat.messages || []).find(function (m) { return m.id === id; });
+  if (!msg || !msg.content) return;
+  speakText(msg.content);
+};
+
+ACTIONS['tts-test'] = function () {
+  speakText('你好，我是你的 AI 学习助手，现在开始给你讲这道题。');
+};
+
 /* AI 助手 */
 ACTIONS['chat-send'] = function () {
   // 鼠标点发送时先把输入框最新内容同步进 state，避免失焦事件顺序导致草稿丢失或残留
@@ -5443,14 +6182,13 @@ async function pickAndAddMaterial() {
   const files = Array.isArray(picked) ? picked : (picked ? [picked] : []);
   if (!files.length) return;
 
-  const supported = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'txt', 'md', 'markdown', 'log', 'csv', 'json', 'pptx', 'docx', 'xlsx'];
+  const supported = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'txt', 'md', 'markdown', 'log', 'csv', 'json', 'pptx', 'docx', 'xlsx', 'pdf'];
   const items = files.map(function (file) {
     const ext = String(file.ext || (file.name || '').split('.').pop() || '').toLowerCase();
     let reason = file.error ? String(file.error) : '';
     if (!reason && file.unsupported) reason = file.hint || '暂不支持该文件格式';
-    if (!reason && ext === 'pdf') reason = 'PDF 暂不支持解析，请截图后再上传';
     if (!reason && ext && supported.indexOf(ext) === -1) {
-      reason = '暂不支持 .' + ext + ' 格式：请上传图片、文本，或 .pptx / .docx / .xlsx';
+      reason = '暂不支持 .' + ext + ' 格式：请上传图片、文本、PDF，或 .pptx / .docx / .xlsx';
     }
     return { file: file, ext: ext, reason: reason, name: file.name || '未命名文件' };
   });
@@ -5471,6 +6209,24 @@ async function pickAndAddMaterial() {
       let name = item.file.name;
       let kind = vals.kind || item.file.kind || 'other';
       let subject = vals.subject || '综合';
+      // PDF：逐页转成 PNG，每页存一份图片材料
+      if (item.ext === 'pdf' && item.file.base64) {
+        setUploadProgress(i, 'running', '正在把 PDF 转成图片…');
+        const pages = await pdfToPngPages(item.file.base64, { maxPages: 20 });
+        if (!pages.length) throw new Error('PDF 里没有可转换的页面');
+        const baseName = String(item.file.name || 'PDF').replace(/\.pdf$/i, '');
+        for (const page of pages) {
+          const mat = await api.materials.add({
+            name: baseName + ' 第' + page.page + '页',
+            kind: 'paper',
+            subject: subject,
+            dataUrl: page.dataUrl
+          });
+          okList.push(mat);
+        }
+        setUploadProgress(i, 'done', 'PDF 共 ' + pages.length + ' 页已转成图片');
+        continue;
+      }
       if (vals.aiName) {
         setUploadProgress(i, 'running', 'AI 识别中…');
         const meta = await suggestMaterialMeta(item.file, vals);
@@ -5553,7 +6309,20 @@ function handleBind(el, evt) {
       return;
     }
     if (state.drafts.settings) setPath(state.drafts.settings, path, value);
-    if (path[0] === 'learning' || path[0] === 'ui' || path[0] === 'ai') scheduleSettingsSave();
+    if (path[0] === 'learning' || path[0] === 'ui' || path[0] === 'ai' || path[0] === 'tts') scheduleSettingsSave();
+    return;
+  }
+  if (root === 'board') {
+    if (path[0] === 'prompt') state.board.prompt = value == null ? '' : String(value);
+    else if (path[0] === 'subject') state.board.subject = value == null ? '' : String(value);
+    return;
+  }
+  if (root === 'paper') {
+    const key = path[0];
+    if (key === 'subject' || key === 'scope') state.paper.form[key] = value == null ? '' : String(value);
+    else if (key === 'choice' || key === 'blank' || key === 'answer' || key === 'totalScore' || key === 'duration') {
+      state.paper.form[key] = Number(value) || 0;
+    }
     return;
   }
   if (root === 'profile') {

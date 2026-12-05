@@ -78,7 +78,50 @@ function modeOf(system) {
   if (system.includes('制定可执行的复习计划')) return 'examPlan'
   if (system.includes('按学生反馈修改复习计划')) return 'examRevise'
   if (system.includes('给学生上传的学习材料起名')) return 'materialMeta'
+  if (system.includes('黑板画图任务')) return 'draw'
+  if (system.includes('出卷任务')) return 'paper'
   return 'chat'
+}
+
+function drawAnswer() {
+  return '<svg viewBox="0 0 800 520" xmlns="http://www.w3.org/2000/svg">' +
+    '<rect x="60" y="40" width="680" height="440" fill="none" stroke="#3b4a63" stroke-width="1"/>' +
+    '<line x1="120" y1="260" x2="700" y2="260" stroke="#e6edf7" stroke-width="2"/>' +
+    '<line x1="120" y1="80" x2="120" y2="420" stroke="#e6edf7" stroke-width="2"/>' +
+    '<line x1="160" y1="380" x2="520" y2="140" stroke="#4ea1ff" stroke-width="3"/>' +
+    '<text x="200" y="360" fill="#ffd166" font-size="18">y = 2x + 1</text>' +
+    '</svg>'
+}
+
+function paperAnswer() {
+  return JSON.stringify({
+    title: '八年级数学 阶段检测卷',
+    subject: '数学',
+    duration: 45,
+    totalScore: 100,
+    notice: '考试时间 45 分钟',
+    sections: [
+      {
+        title: '一、选择题（每题 3 分）',
+        questions: [
+          { stem: '下列函数中，是一次函数的是（ ）', options: ['A. y = x²', 'B. y = 2x + 1', 'C. y = 1/x', 'D. y = √x'], answer: 'B', score: 3 },
+          { stem: '一次函数 y = -3x + 2 的图象经过（ ）', options: ['A. 第一、二、三象限', 'B. 第一、二、四象限', 'C. 第二、三、四象限', 'D. 第一、三、四象限'], answer: 'B', score: 3 }
+        ]
+      },
+      {
+        title: '二、填空题（每题 4 分）',
+        questions: [
+          { stem: '若 y 与 x 成正比例，且 x = 2 时 y = 6，则 y = ______ x。', answer: '3', score: 4 }
+        ]
+      },
+      {
+        title: '三、解答题',
+        questions: [
+          { stem: '已知一次函数 y = 2x - 4，求它与 x 轴、y 轴的交点坐标。', answer: '与 x 轴交于 (2, 0)，与 y 轴交于 (0, -4)', score: 90 }
+        ]
+      }
+    ]
+  })
 }
 
 function quizAnswer() {
@@ -97,6 +140,8 @@ function quizAnswer() {
 function answerFor(system) {
   const mode = modeOf(system)
   if (mode === 'quiz') return quizAnswer()
+  if (mode === 'draw') return drawAnswer()
+  if (mode === 'paper') return paperAnswer()
   if (mode === 'materialMeta') {
     return JSON.stringify({ name: '科学_光的折射', kind: 'paper', subject: '科学', reason: '含题号与答题栏，判断为试卷' })
   }

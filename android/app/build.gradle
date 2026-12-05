@@ -2,16 +2,19 @@ plugins {
     id 'com.android.application'
 }
 
+// 允许本机按已安装的 SDK 平台构建：-PstudyCompileSdk=34
+def studyCompileSdk = (providers.gradleProperty('studyCompileSdk').getOrElse('35')) as int
+
 android {
     namespace 'com.study.aiassistant'
-    compileSdk 35
+    compileSdk studyCompileSdk
 
     defaultConfig {
         applicationId 'com.study.aiassistant'
         minSdk 23
-        targetSdk 35
+        targetSdk studyCompileSdk
         versionCode 1
-        versionName '1.4.0-android.1'
+        versionName '1.5.0-android.1'
     }
 
     compileOptions {

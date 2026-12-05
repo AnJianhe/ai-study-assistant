@@ -86,6 +86,10 @@ const api = {
   db: {
     info: () => invoke('db:info')
   },
+  tts: {
+    speak: (payload) => invoke('tts:speak', payload),
+    info: () => invoke('tts:info')
+  },
   backup: {
     export: () => invoke('backup:export'),
     import: () => invoke('backup:import')
